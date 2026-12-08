@@ -163,6 +163,8 @@ input:focus{border-color:var(--acc)}
 .fader .knob::after{content:"";position:absolute;left:12%;right:12%;top:48%;height:.35cqw;background:#ff7a3d}
 .flab{position:absolute;left:89.6cqw;font:600 1.9cqw Archivo;color:#55585d}
 .below{display:flex;flex-direction:column;gap:14px;padding:18px 4px 30px}
+.links{display:flex;gap:8px;flex-wrap:wrap}.links a{flex:1;min-width:140px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;gap:8px;background:#ffffff14;color:var(--ink);text-decoration:none;font:600 14.5px Archivo;box-shadow:inset 0 1px 0 #ffffff14}
+#yt{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000;box-shadow:0 14px 30px #000a}#yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .status{min-height:20px;font-size:13.5px;color:var(--mute)}.status a{color:var(--ink)}
 .pitchread{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);padding:10px 4px 0}.pitchread b{font:400 18px VT323;color:var(--lcd)}
 .sleeve2{position:relative;width:76%;aspect-ratio:1;align-self:center;transform:rotate(-2.2deg);margin-top:6px}
@@ -236,6 +238,8 @@ input:focus{border-color:var(--acc)}
   <div class="pitchread"><span>Pitch <b id="pv">+0.0 %</b></span><span>Touche le disque pour scratcher</span></div>
   <div class="below">
     <div class="status" id="status"></div>
+    <div id="yt" hidden></div>
+    <div class="links" id="links"></div>
     <div class="sleeve2"><div class="sl" id="sleeve2"></div></div>
     <div class="back"><h3 id="bTitle"></h3><div class="sub" id="bSub"></div><ol class="tl" id="tl"></ol></div>
   </div>
@@ -425,8 +429,11 @@ function audioInit(){
   for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*.014+(Math.random()<.00045?(Math.random()*2-1)*.85:0);
   const s=ac.createBufferSource(),hp=ac.createBiquadFilter();s.buffer=b;s.loop=true;hp.type='highpass';hp.frequency.value=650;crG=ac.createGain();crG.gain.value=0;s.connect(hp).connect(crG).connect(master);s.start();
   thumpBuf=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate);const t=thumpBuf.getChannelData(0);for(let i=0;i<t.length;i++){const x=i/ac.sampleRate;t[i]=Math.sin(2*Math.PI*55*x)*Math.exp(-x*22)*.8+(Math.random()*2-1)*Math.exp(-x*60)*.3}
-  const u=new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');u.play().catch(()=>{});
 }
+const AEL=new Audio();AEL.playsInline=true;AEL.setAttribute('playsinline','');AEL.preload='auto';AEL.preservesPitch=false;AEL.webkitPreservesPitch=false;
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function unlockEl(){if(AEL.dataset.u)return;AEL.dataset.u=1;AEL.src=SILENT;AEL.play().then(()=>AEL.pause()).catch(()=>{AEL.dataset.u=''})}
+document.addEventListener('touchend',()=>{audioInit();unlockEl()},{passive:true});document.addEventListener('click',()=>{audioInit();unlockEl()});
 function tick(){if(!ac||ac.state!=='running')return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type='triangle';o.frequency.value=180;g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.0001,t+.05);o.connect(g).connect(master);o.start();o.stop(t+.06)}
 function thump(){if(!ac)return;const s=ac.createBufferSource();s.buffer=thumpBuf;s.connect(master);s.start()}
 const demoCache={};
@@ -449,22 +456,34 @@ const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''
 function jsonp(url){return new Promise((ok,ko)=>{const cb='j'+Date.now()+(Math.random()*1e5|0),s=document.createElement('script');const end=()=>{delete window[cb];s.remove()};
   window[cb]=d=>{end();ok(d)};s.onerror=()=>{end();ko()};s.src=url+'&callback='+cb;document.head.appendChild(s);setTimeout(()=>{end();ko()},7000)})}
 const pvCache={};
+const toks=s=>norm(s).split(' ').filter(x=>x.length>1&&!['the','les','le','la','de','du','des','feat','ft'].includes(x));
+function score(wantT,wantA,gotT,gotA){const a=toks(wantT),b=new Set(toks(gotT));if(!a.length)return 0;
+  const tt=a.filter(x=>b.has(x)).length/a.length,aa=toks(wantA).some(x=>norm(gotA).includes(x))?1:0;return tt*0.7+aa*0.3}
+async function itunes(r,t,term){const url=`https://itunes.apple.com/search?media=music&entity=song&limit=25&country=FR&term=${encodeURIComponent(term)}`;
+  let d=null;try{d=await (await fetch(url)).json()}catch(e){try{d=await jsonp(url)}catch(e2){}}
+  return (d?.results||[]).filter(x=>x.previewUrl).map(x=>({url:x.previewUrl,src:'iTunes',sc:score(t.title,r.artist,x.trackName,x.artistName)}))}
+async function deezer(r,t,q){let d=null;try{d=await jsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=25&output=jsonp`)}catch(e){}
+  return (d?.data||[]).filter(x=>x.preview).map(x=>({url:x.preview,src:'Deezer',sc:score(t.title,r.artist,x.title,x.artist?.name)}))}
 async function previewUrl(r,t){
   const key=r.artist+'|'+t.title;if(key in pvCache)return pvCache[key];
-  const url=`https://itunes.apple.com/search?media=music&entity=song&limit=15&country=FR&term=${encodeURIComponent(r.artist.split(' & ')[0]+' '+t.title)}`;
-  let d=null;try{d=await (await fetch(url)).json()}catch(e){try{d=await jsonp(url)}catch(e2){}}
-  const w=norm(t.title),a=norm(r.artist).split(' ').filter(x=>x.length>1)[0]||'',R=d?.results||[];
-  const hit=R.find(s=>norm(s.trackName)===w&&norm(s.artistName).includes(a))||R.find(s=>norm(s.trackName).startsWith(w.slice(0,14))&&norm(s.artistName).includes(a))||R.find(s=>norm(s.trackName).startsWith(w.slice(0,14)));
-  return pvCache[key]=hit?.previewUrl||null;
+  const A=r.artist.split(' & ')[0].replace(/\s*\(.*\)$/,''),T=t.title.replace(/\s*\(.*?\)/g,'');
+  const tries=[()=>itunes(r,t,A+' '+T),()=>deezer(r,t,`artist:"${A}" track:"${T}"`),()=>deezer(r,t,A+' '+T),()=>itunes(r,t,T)];
+  let best=null;
+  for(const f of tries){const res=(await f()).sort((x,y)=>y.sc-x.sc)[0];if(res&&(!best||res.sc>best.sc))best=res;if(best&&best.sc>=.85)break}
+  return pvCache[key]=best&&best.sc>=.6?best:null;
 }
+/* lecteur YouTube intégré quand aucun extrait n'existe */
+function ytId(u){const m=String(u).match(/(?:v=|youtu\.be\/|embed\/)([\w-]{11})/);return m&&m[1]}
+function ytShow(v){const id=ytId(v.uri);if(!id)return false;const b=$('#yt');b.innerHTML=`<iframe src="https://www.youtube-nocookie.com/embed/${id}?playsinline=1&rel=0" title="${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;b.hidden=false;return true}
+function ytClear(){const b=$('#yt');if(b&&!b.hidden){b.innerHTML='';b.hidden=true}}
 /* moteur : le son suit la vitesse réelle du plateau (scratch, démarrage, freinage) */
 const E={buf:null,rev:null,src:null,dir:0,pos:0,el:null};
 function stopSrc(){if(E.src){try{E.src.stop()}catch(e){}E.src.disconnect();E.src=null}}
 function reverse(b){const r=ac.createBuffer(b.numberOfChannels,b.length,b.sampleRate);for(let c=0;c<b.numberOfChannels;c++){const s=b.getChannelData(c),d=r.getChannelData(c),n=s.length;for(let i=0;i<n;i++)d[i]=s[n-1-i]}return r}
-function setSource(x){stopSrc();if(E.el){E.el.pause();E.el=null}E.buf=null;E.rev=null;E.dir=0;E.pos=0;
-  if(x?.buf){E.buf=x.buf;E.rev=reverse(x.buf)}else if(x?.url){E.el=new Audio(x.url);E.el.preservesPitch=false;E.el.webkitPreservesPitch=false}}
+function setSource(x){stopSrc();if(E.el){E.el.pause();E.el=null}ytClear();E.buf=null;E.rev=null;E.dir=0;E.pos=0;
+  if(x?.buf){E.buf=x.buf;E.rev=reverse(x.buf)}else if(x?.url){AEL.src=x.url;AEL.load();E.el=AEL}}
 function drive(rate,dt,live){
-  if(E.el){const el=E.el;if(live&&rate>.45){el.playbackRate=Math.min(2,rate);if(el.paused)el.play().catch(()=>{})}else if(!el.paused)el.pause();E.pos=el.currentTime;return}
+  if(E.el){const el=E.el;if(live&&rate>.45){el.playbackRate=Math.min(2,rate);if(el.paused&&!el.dataset.busy){el.dataset.busy=1;el.play().catch(e=>{status('iOS bloque le son : touche START·STOP pour relancer.')}).finally(()=>el.dataset.busy='')}}else if(!el.paused)el.pause();E.pos=el.currentTime;return}
   if(!E.buf)return;const D=E.buf.duration;
   if(live)E.pos=Math.max(0,Math.min(D,E.pos+rate*dt));
   const want=!live?0:rate>.025?1:rate<-.025?-1:0;
@@ -495,6 +514,8 @@ function dressDeck(){
   for(let k=1;k<n;k++){const r=37.5+k*(58/n);g+=`,radial-gradient(circle closest-side,transparent ${r}%,#282828 ${r}%,#282828 ${r+.7}%,transparent ${r+.7}%)`}
   $('#vinyl').style.background=g+',repeating-radial-gradient(circle closest-side,#121212 0 .42%,#1c1c1c .42% .8%),#111';
   lcd(cur.title);
+  const qq=encodeURIComponent(`${cur.artist.split(' & ')[0]} ${cur.title}`);
+  $('#links').innerHTML=`<a href="https://tidal.com/search?q=${qq}" target="_blank" rel="noopener">Album entier sur TIDAL</a><a href="https://www.youtube.com/results?search_query=${qq}" target="_blank" rel="noopener">YouTube</a>`;
 }
 function drawTracks(){
   let side='',h='';(cur.tracks||[]).forEach((t,i)=>{const s=(String(t.pos).match(/^[A-Za-z]+/)||[''])[0].toUpperCase();
@@ -515,16 +536,17 @@ async function cue(i,auto){
   let res=null;
   try{
     if(cur.demo)res={buf:await demoBuf(hash(cur.title)%97+i)};
-    else{const u=await previewUrl(cur,t);
-      if(u){try{const ab=await (await fetch(u)).arrayBuffer();res={buf:await ac.decodeAudioData(ab)}}catch(e){res={url:u}}}}
+    else{const p=await previewUrl(cur,t);
+      if(p){res={url:p.url,src:p.src};try{const ab=await (await fetch(p.url)).arrayBuffer();res.buf=await ac.decodeAudioData(ab)}catch(e){}}}
   }catch(e){}
   if(id!==cueId)return;
   if(!auto)await new Promise(z=>setTimeout(z,950));if(id!==cueId)return;
-  setSource(res);
+  setSource(res?.buf?{buf:res.buf}:res);
   if(cur.demo)status('Bac de démo : groove synthétisé.');
-  else if(res?.buf||res?.url)status('Extrait de 30 s · iTunes'+(res.url?' (scratch indisponible pour cette piste)':''));
+  else if(res?.buf||res?.url)status(`Extrait de 30 s · ${res.src}`+(res.buf?'':' (scratch indisponible sur cette piste)'));
   else{const w0=norm(t.title),v=(cur.videos||[]).find(x=>norm(x.title).includes(w0))||(cur.videos||[])[0];
-    status(v?`Pas d'extrait trouvé. <a href="${esc(v.uri)}" target="_blank" rel="noopener">Écouter sur YouTube</a>`:'Pas d\'extrait trouvé pour cette piste.',!!v)}
+    if(v&&ytShow(v))status('Aucun extrait sur iTunes ni Deezer. Vidéo Discogs : touche ▶ dessous.');
+    else status('Aucun extrait sur iTunes ni Deezer pour cette piste, et pas de vidéo sur Discogs.');lcd('PAS D\'EXTRAIT · '+t.title)}
   if(!auto){lift(false);needle=true;thump();drawTracks()}
 }
 function frame(now){
